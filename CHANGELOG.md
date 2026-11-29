@@ -21,7 +21,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     argument "domains"` and an unknown or wrong-typed argument `unknown
     argument "…"` / `argument "…" must be …`.
   - `cache_status` answers on one line, and `<`, `>` and `&` arrive unescaped
-    in every result value. The values are the same.
+    in the names, issuers and DNs of a result and in error messages that echo
+    the caller's domain text. The values are the same.
   - With several problems in one call, the first one reported may change
     (unknown → missing → type).
   - A result that cannot be encoded is worded `the result could not be

@@ -40,7 +40,7 @@ Follow mcptool's migration policy (`docs/en/migration.md`, up to v0.1.5). What a
    - The other codes (`no_api_key`, `history_unavailable`, `quota_exhausted`, `invalid_api_key`, `rate_limited`, `timeout`, `upstream_error`, `internal_error`) and their messages stay; `internal_error` becomes mcptool's.
    - An empty `domains` keeps today's message (`provide 'domains' (1-20 domain names)`). A call without `domains` is refused by mcptool, so its message becomes mcptool's `missing required argument "domains"`.
 3. **The response cap (policy §1)**: the 128 KiB cap stays here. It still measures the text escaped a second time inside the JSON-RPC response, but written as mcptool writes it — one line, HTML characters kept (`onLine`). It used to measure with `json.Marshal`, counting `<`, `>` and `&` as 6 bytes each. The measured bytes are returned through `mcptool.Text`.
-4. **Serving (policy §2.3)**: `cmdMCP` builds the server with `mcp.New(opts)` and runs it with `serve.Run`, passing `serve.Options{Stdin: stdin, Stdout: stdout}`. `notifyContext` goes; the signal test uses the `serve.NotifyContext` hook. The logger (Warn and above to `Options.Log`) goes in through `mcptool.Options.Logger`. `Workers` 1 and `QueueDepth` 256 are mcptool's defaults, today's values (ADR-0001's decision 2).
+4. **Serving (policy §2.3)**: `runMCP` builds the server with `mcp.New(opts)` and runs it with `serve.Run`, passing `serve.Options{Stdin: stdin, Stdout: stdout}`. `notifyContext` goes; the signal test uses the `serve.NotifyContext` hook. The logger (Warn and above to `Options.Log`) goes in through `mcptool.Options.Logger`. `Workers` 1 and `QueueDepth` 256 are mcptool's defaults, today's values (ADR-0001's decision 2).
 5. **Tests (policy §5)**:
    - The tool tests run on `tooltest`. The tests written as hand-made request lines stay, over a helper (`serveWith`) that turns each line into a call of a `tooltest` client.
    - One `tooltest.ProbeMatrix` and one `tooltest.SchemaContract` (no tool returns a path).
@@ -53,7 +53,7 @@ Follow mcptool's migration policy (`docs/en/migration.md`, up to v0.1.5). What a
 ## What a client sees change (from mcptool's detailed design §5.1)
 
 - The value's JSON is one line (`cache_status` loses its indentation; `lookup_certs` was already compact). The values are the same.
-- `<`, `>` and `&` arrive unescaped: in names, issuers, `provenance` and every other result value they arrive as they are, not as `\u003c`, `\u003e` or `\u0026`. A little more fits under the cap for it (3 above).
+- `<`, `>` and `&` arrive unescaped: in the names on a certificate, issuer names and DNs, and the other text the CAs and applicants wrote, they arrive as they are, not as `\u003c`, `\u003e` or `\u0026`; so do error messages that echo the caller's domain text. A little more fits under the cap for it (3 above).
 - The argument errors' codes become `invalid_arguments` and `missing_argument` as in the table above, with the name in `details.argument`; an unknown name or a wrong type is worded `unknown argument "…"` / `argument "…" must be …`.
 - With several problems in one call, the first one reported may change (unknown → missing → type).
 - A result that cannot be encoded is worded mcptool's `the result could not be encoded` instead of `encode result: …` (the code stays `internal_error`).

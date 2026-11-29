@@ -40,7 +40,7 @@ mcptool の移行の方針（`docs/ja/migration.ja.md`、v0.1.5 まで）に従�
    - ほかのコード（`no_api_key`・`history_unavailable`・`quota_exhausted`・`invalid_api_key`・`rate_limited`・`timeout`・`upstream_error`・`internal_error`）と文言は、いまのまま。`internal_error` は mcptool のものになる。
    - 空の `domains` の文言（`provide 'domains' (1-20 domain names)`）は、いまのまま。`domains` の無い呼び出しは mcptool が断るので、文言が mcptool の `missing required argument "domains"` になる。
 3. **応答の上限（方針 §1）**: 128 KiB の上限はこのリポに残す。測るのは、いまと同じく JSON-RPC の応答の中でもう一度逃がされた文字列だが、mcptool の書き方（1 行、HTML の文字を逃がさない）で測る（`onLine`）。いまは `json.Marshal` で測っていたので、`<`・`>`・`&` を 6 バイトに数えていた。測ったバイト列を `mcptool.Text` で返す。
-4. **起動（方針 §2.3）**: `cmdMCP` は `mcp.New(opts)` でサーバを作り、`serve.Run` に `serve.Options{Stdin: stdin, Stdout: stdout}` を渡して動かす。`notifyContext` は消す。信号の試験は `serve.NotifyContext` の差し替え口で行う。ログ（Warn 以上を `Options.Log` へ）は `mcptool.Options.Logger` で渡す。`Workers` 1・`QueueDepth` 256 は mcptool の既定で、いままでの値と同じである（ADR-0001 の決定 2）。
+4. **起動（方針 §2.3）**: `runMCP` は `mcp.New(opts)` でサーバを作り、`serve.Run` に `serve.Options{Stdin: stdin, Stdout: stdout}` を渡して動かす。`notifyContext` は消す。信号の試験は `serve.NotifyContext` の差し替え口で行う。ログ（Warn 以上を `Options.Log` へ）は `mcptool.Options.Logger` で渡す。`Workers` 1・`QueueDepth` 256 は mcptool の既定で、いままでの値と同じである（ADR-0001 の決定 2）。
 5. **試験（方針 §5）**:
    - ツールの試験は `tooltest` の上に置く。手書きの行で書いた試験は、行を `tooltest` のクライアントの呼び出しに変える土台（`serveWith`）の上で残す。
    - `tooltest.ProbeMatrix` を 1 本と `tooltest.SchemaContract` を 1 本置く（パスを返すツールは無い）。
@@ -53,7 +53,7 @@ mcptool の移行の方針（`docs/ja/migration.ja.md`、v0.1.5 まで）に従�
 ## 外から見える変化（mcptool の詳細設計 §5.1 から）
 
 - 値の JSON が 1 行になる（`cache_status` の字下げをやめる。`lookup_certs` はいまも 1 行）。値は同じ。
-- `<`・`>`・`&` が逃がされずに届く。名前・発行者・`provenance` など結果の値の `<`・`>`・`&` が、`\u003c`・`\u003e`・`\u0026` ではなく、そのまま届く。そのぶん、上限に入る量がわずかに増える（上の 3）。
+- `<`・`>`・`&` が逃がされずに届く。証明書の名前、発行者の名前と DN など、CA と申請者の書いた文字列の `<`・`>`・`&` が、`\u003c`・`\u003e`・`\u0026` ではなく、そのまま届く。呼び出し側のドメインの文字列を写すエラーの文も同じ。そのぶん、上限に入る量がわずかに増える（上の 3）。
 - 引数の誤りのコードが、上の表のとおり `invalid_arguments`・`missing_argument` になり、`details.argument` に名前が入る。未知の名前・型の誤りの文言は `unknown argument "…"`・`argument "…" must be …` になる。
 - 誤りが重なった呼び出しで、最初に返す誤りが変わりうる（未知 → 必須 → 型の順）。
 - 結果を書き出せないときの文言が、`encode result: …` から mcptool の `the result could not be encoded` になる（コードは同じ `internal_error`）。
