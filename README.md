@@ -116,7 +116,12 @@ claude mcp add -s user cert-lookup -- /path/to/cert-lookup mcp
 The server starts without any key (only `get_usage` and `cache_status` then answer). A
 `lookup_certs` result is kept under 128 KB: past that, the oldest issuances are left out and
 counted in each domain's `omitted` (the summary still counts everything). Errors are
-structured JSON (`{code, message}`); the manual lists every code and its recovery.
+structured JSON (`{code, message, details}`): an argument error is `invalid_arguments` or
+`missing_argument` naming the argument in `details.argument`; the manual lists every code
+and its recovery. The MCP layer is the organization's modules
+[nlink-jp/mcp](https://github.com/nlink-jp/mcp) (the protocol) and
+[nlink-jp/mcptool](https://github.com/nlink-jp/mcptool) (argument decoding, structured
+errors, serving).
 
 ## Privacy and terms
 

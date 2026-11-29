@@ -6,6 +6,33 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- **The MCP tools run on the organization's tool-conventions module,
+  nlink-jp/mcptool** (ADR-0002, organization ADR-031): arguments are decoded
+  before a tool runs and the server is run by mcptool's `serve.Run`. What a
+  client sees:
+  - **Argument errors have mcptool's two codes**: `domains` left out (or
+    `null`) is `missing_argument`; an empty `domains`, a name that cannot be
+    sent, more than 20 names, an unknown argument or a wrong type is
+    `invalid_arguments` — in place of `invalid_input`, `invalid_domain` and
+    `too_many_domains`. `details.argument` names the argument; the messages
+    are today's, except that a missing `domains` is worded `missing required
+    argument "domains"` and an unknown or wrong-typed argument `unknown
+    argument "…"` / `argument "…" must be …`.
+  - `cache_status` answers on one line, and `<`, `>` and `&` arrive unescaped
+    in every result value. The values are the same.
+  - With several problems in one call, the first one reported may change
+    (unknown → missing → type).
+  - A result that cannot be encoded is worded `the result could not be
+    encoded` (still `internal_error`).
+
+### Fixed
+
+- The 128 KB cap counted `<`, `>` and `&` as the six bytes `json.Marshal`
+  escapes them to, more than is sent, so a large answer lost issuances before
+  it was really at the cap. It now measures what mcptool sends.
+
 ## [0.2.0] - 2026-11-28
 
 ### Added

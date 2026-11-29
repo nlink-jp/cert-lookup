@@ -11,11 +11,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nlink-jp/mcp"
+	"github.com/nlink-jp/mcptool"
+	mcpserve "github.com/nlink-jp/mcptool/serve"
+	"github.com/nlink-jp/mcptool/tooltest"
+
 	"github.com/nlink-jp/cert-lookup/internal/config"
 	"github.com/nlink-jp/cert-lookup/internal/engine"
 	"github.com/nlink-jp/cert-lookup/internal/issuance"
 	"github.com/nlink-jp/cert-lookup/internal/validin"
-	"github.com/nlink-jp/mcp/client"
 )
 
 func testConfig(sslmateKey, validinKey string) *config.Config {
@@ -74,19 +78,65 @@ func serve(t *testing.T, cfg *config.Config, lines ...string) []map[string]any {
 	return serveWith(t, Options{Config: cfg, Engine: &fakeEngine{n: 1}, Version: "test"}, lines...)
 }
 
+// serveWith opens the server over o with nlink-jp/mcp's client (mcptool's
+// tooltest) and answers each request line in the shape a JSON-RPC response
+// has: initialize, tools/list and tools/call, or a protocol error's code.
 func serveWith(t *testing.T, o Options, lines ...string) []map[string]any {
 	t.Helper()
-	out := serveOverClient(t, func(ctx context.Context, in io.Reader, w io.Writer) error {
-		return Serve(ctx, o, in, w)
-	}, strings.Join(lines, "\n"))
+	cl := tooltest.Open(t, build(o))
 	var resps []map[string]any
-	dec := json.NewDecoder(out)
-	for dec.More() {
-		var m map[string]any
-		if err := dec.Decode(&m); err != nil {
-			t.Fatalf("decode response: %v", err)
+	for _, line := range lines {
+		var req struct {
+			Method string `json:"method"`
+			Params struct {
+				Name      string          `json:"name"`
+				Arguments json.RawMessage `json:"arguments"`
+			} `json:"params"`
 		}
-		resps = append(resps, m)
+		if err := json.Unmarshal([]byte(line), &req); err != nil {
+			t.Fatalf("request %s: %v", line, err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		switch req.Method {
+		case "initialize":
+			resps = append(resps, map[string]any{"result": map[string]any{
+				"serverInfo": map[string]any{"name": cl.Server().Name}, "instructions": cl.Instructions(),
+			}})
+		case "tools/list":
+			list, err := cl.ListTools(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var tools []any
+			for _, tl := range list.Tools {
+				tools = append(tools, map[string]any{"name": tl.Name})
+			}
+			resps = append(resps, map[string]any{"result": map[string]any{"tools": tools}})
+		case "tools/call":
+			var args any
+			if len(req.Params.Arguments) > 0 {
+				args = req.Params.Arguments
+			}
+			res, err := cl.CallTool(ctx, req.Params.Name, args, nil)
+			var pe *mcp.Error
+			switch {
+			case errors.As(err, &pe):
+				resps = append(resps, map[string]any{"error": map[string]any{"code": float64(pe.Code), "message": pe.Message}})
+			case err != nil:
+				t.Fatal(err)
+			default:
+				var c struct{ Text string }
+				if len(res.Content) > 0 {
+					_ = json.Unmarshal(res.Content[0], &c)
+				}
+				resps = append(resps, map[string]any{"result": map[string]any{
+					"content": []any{map[string]any{"type": "text", "text": c.Text}}, "isError": res.IsError,
+				}})
+			}
+		default:
+			t.Fatalf("serveWith: method %q", req.Method)
+		}
+		cancel()
 	}
 	return resps
 }
@@ -109,11 +159,22 @@ func toolText(t *testing.T, resp map[string]any) (string, bool) {
 
 func errorCode(t *testing.T, text string) string {
 	t.Helper()
-	var e struct{ Code, Message string }
+	code, _ := errorArgument(t, text)
+	return code
+}
+
+// errorArgument reads a structured tool error's code and details.argument.
+func errorArgument(t *testing.T, text string) (string, any) {
+	t.Helper()
+	var e struct {
+		Code    string
+		Message string
+		Details map[string]any
+	}
 	if err := json.Unmarshal([]byte(text), &e); err != nil {
 		t.Fatalf("tool error is not structured JSON: %v (%s)", err, text)
 	}
-	return e.Code
+	return e.Code, e.Details["argument"]
 }
 
 func TestInitializeNamesTheServer(t *testing.T) {
@@ -181,21 +242,32 @@ func TestLookupAnswersThroughTheEngine(t *testing.T) {
 	}
 }
 
+// Every refusal of domains names the argument (ADR-0002): left out it is
+// missing_argument, any other fault invalid_arguments — and nothing is sent.
 func TestLookupRefusesBeforeAnythingIsSent(t *testing.T) {
 	for args, code := range map[string]string{
-		`{}`:                                  CodeInvalidInput,
-		`{"domains":[]}`:                      CodeInvalidInput,
-		`{"domains":"example.com"}`:           CodeInvalidInput,
-		`{"domains":["https://example.com"]}`: CodeInvalidDomain,
-		`{"domains":["例え.jp"]}`:               CodeInvalidDomain,
-		`{"domains":["192.0.2.1"]}`:           CodeInvalidDomain,
-		`{"domains":["*.example.com"]}`:       CodeInvalidDomain,
+		`{}`:                                  mcptool.CodeMissingArgument,
+		`{"domains":null}`:                    mcptool.CodeMissingArgument,
+		`{"domains":[]}`:                      mcptool.CodeInvalidArguments,
+		`{"domains":"example.com"}`:           mcptool.CodeInvalidArguments,
+		`{"domains":["https://example.com"]}`: mcptool.CodeInvalidArguments,
+		`{"domains":["例え.jp"]}`:               mcptool.CodeInvalidArguments,
+		`{"domains":["192.0.2.1"]}`:           mcptool.CodeInvalidArguments,
+		`{"domains":["*.example.com"]}`:       mcptool.CodeInvalidArguments,
 	} {
 		eng := &fakeEngine{n: 1}
 		text, isErr := toolText(t, serveWith(t, Options{Config: testConfig("sk", ""), Engine: eng}, callTool(ToolLookupCerts, args))[0])
-		if !isErr || errorCode(t, text) != code || len(eng.calls) != 0 {
-			t.Errorf("%s: isErr=%v code=%s calls=%d; want %s and nothing sent", args, isErr, text, len(eng.calls), code)
+		got, arg := errorArgument(t, text)
+		if !isErr || got != code || arg != "domains" || len(eng.calls) != 0 {
+			t.Errorf("%s: isErr=%v %s calls=%d; want %s naming domains and nothing sent", args, isErr, text, len(eng.calls), code)
 		}
+	}
+	// The handler's own messages are today's.
+	text, _ := toolText(t, serve(t, testConfig("sk", ""), callTool(ToolLookupCerts, `{"domains":[]}`))[0])
+	var e struct{ Message string }
+	_ = json.Unmarshal([]byte(text), &e)
+	if e.Message != fmt.Sprintf("provide 'domains' (1-%d domain names)", MaxPerCall) {
+		t.Errorf("empty domains message = %q", e.Message)
 	}
 }
 
@@ -205,7 +277,7 @@ func TestTooManyDomains(t *testing.T) {
 		ds = append(ds, fmt.Sprintf("%q", fmt.Sprintf("d%d.example.com", i)))
 	}
 	text, isErr := toolText(t, serve(t, testConfig("sk", ""), callTool(ToolLookupCerts, `{"domains":[`+strings.Join(ds, ",")+`]}`))[0])
-	if !isErr || errorCode(t, text) != CodeTooManyDomains {
+	if code, arg := errorArgument(t, text); !isErr || code != mcptool.CodeInvalidArguments || arg != "domains" || !strings.Contains(text, "at most 20") {
 		t.Fatalf("isErr=%v %s", isErr, text)
 	}
 }
@@ -229,7 +301,7 @@ func TestCallErrorsKeepTheirCode(t *testing.T) {
 	}
 	eng := &fakeEngine{err: errors.New("unexpected")}
 	text, _ := toolText(t, serveWith(t, Options{Config: testConfig("sk", ""), Engine: eng}, callTool(ToolLookupCerts, `{"domains":["example.com"]}`))[0])
-	if errorCode(t, text) != CodeInternal {
+	if errorCode(t, text) != mcptool.CodeInternal {
 		t.Fatalf("an unexpected error is internal_error: %s", text)
 	}
 }
@@ -296,16 +368,19 @@ func TestCeilingMeasuresTheEscapedText(t *testing.T) {
 			NotBefore: time.Unix(int64(i), 0),
 		})
 	}
-	res := capResult(r)
-	wire, _ := json.Marshal(res.Content[0].Text)
-	if len(wire) > maxResultBytes {
-		t.Fatalf("wire %d > %d", len(wire), maxResultBytes)
+	text, err := capResult(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire, _ := onLine(text)
+	if len(wire) > maxResultBytes-envelopeBytes {
+		t.Fatalf("wire %d > %d", len(wire), maxResultBytes-envelopeBytes)
 	}
 }
 
 func TestCacheStatusWithoutKeys(t *testing.T) {
 	text, isErr := toolText(t, serve(t, testConfig("", ""), callTool(ToolCacheStatus, `{}`))[0])
-	if isErr || !strings.Contains(text, `"sslmate": false`) || !strings.Contains(text, "no Validin key") {
+	if isErr || !strings.Contains(text, `"sslmate":false`) || !strings.Contains(text, "no Validin key") {
 		t.Fatalf("cache_status: isErr=%v %s", isErr, text)
 	}
 }
@@ -320,7 +395,7 @@ func TestCacheStatusReportsAllowanceQuotaAndNeverAKey(t *testing.T) {
 	if isErr || strings.Contains(text, "secret") {
 		t.Fatalf("isErr=%v %s", isErr, text)
 	}
-	for _, want := range []string{`"single_host"`, `"remaining": 94`, `"observed_at": "2026-11-07T04:00:00Z"`, `"daily": 2`, `"monthly": 43`} {
+	for _, want := range []string{`"single_host"`, `"remaining":94`, `"observed_at":"2026-11-07T04:00:00Z"`, `"daily":2`, `"monthly":43`} {
 		if !strings.Contains(text, want) {
 			t.Errorf("missing %s in %s", want, text)
 		}
@@ -332,14 +407,15 @@ func TestCacheStatusReportsAllowanceQuotaAndNeverAKey(t *testing.T) {
 	}
 }
 
-// Review finding 9: a very long list is too_many_domains, not invalid_domain.
+// Review finding 9: a very long list is refused as too many names (the
+// message says so), not as one malformed name.
 func TestVeryLongListIsTooMany(t *testing.T) {
 	var ds []string
 	for i := 0; i < 10*MaxPerCall+1; i++ {
 		ds = append(ds, `"example.com"`)
 	}
 	text, isErr := toolText(t, serve(t, testConfig("sk", ""), callTool(ToolLookupCerts, `{"domains":[`+strings.Join(ds, ",")+`]}`))[0])
-	if !isErr || errorCode(t, text) != CodeTooManyDomains {
+	if code, arg := errorArgument(t, text); !isErr || code != mcptool.CodeInvalidArguments || arg != "domains" || !strings.Contains(text, "at most 20") {
 		t.Fatalf("isErr=%v %s", isErr, text)
 	}
 }
@@ -356,33 +432,24 @@ func TestCapHoldsEvenForHugeSummaries(t *testing.T) {
 		r.Results = append(r.Results, engine.DomainResult{Domain: fmt.Sprintf("d%d.example", d), Issuances: []issuance.Issuance{},
 			Summary: issuance.Summary{NamesOutside: names, NamesOutsideTotal: 100, Issuers: []string{"CA"}, IssuersTotal: 1}})
 	}
-	res := capResult(r)
-	wire, _ := json.Marshal(res.Content[0].Text)
+	text, err := capResult(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire, _ := onLine(text)
 	if len(wire) > maxResultBytes-envelopeBytes {
 		t.Fatalf("wire %d over the ceiling", len(wire))
 	}
 	var out lookupResult
-	if res.IsError || json.Unmarshal([]byte(res.Content[0].Text), &out) != nil || out.Results[0].Summary.NamesOutsideTotal != 100 || len(out.Results[0].Summary.NamesOutside) != 0 {
-		t.Fatalf("lists must be emptied with their totals kept: %.300s", res.Content[0].Text)
+	if json.Unmarshal([]byte(text), &out) != nil || out.Results[0].Summary.NamesOutsideTotal != 100 || len(out.Results[0].Summary.NamesOutside) != 0 {
+		t.Fatalf("lists must be emptied with their totals kept: %.300s", text)
 	}
-}
-
-// ADR-030 §7: the server against the three probe clients (legacy only,
-// dual-era, modern only).
-func TestAgainstTheProbeClients(t *testing.T) {
-	o := Options{Config: testConfig("", ""), Engine: &fakeEngine{}, Version: "test"}
-	probeMatrix(t, func(ctx context.Context, in io.Reader, w io.Writer) error {
-		return Serve(ctx, o, in, w)
-	})
 }
 
 // The client that opens the server receives the instructions — the hint that
 // points it at get_usage — whichever era it opens in.
 func TestOpeningCarriesTheInstructions(t *testing.T) {
-	o := Options{Config: testConfig("", ""), Engine: &fakeEngine{}, Version: "test"}
-	cl := openWith(t, func(ctx context.Context, in io.Reader, w io.Writer) error {
-		return Serve(ctx, o, in, w)
-	}, client.Options{})
+	cl := tooltest.Open(t, build(Options{Config: testConfig("", ""), Engine: &fakeEngine{}, Version: "test"}))
 	if got := cl.Instructions(); got != Instructions {
 		t.Errorf("instructions = %q, want the package's Instructions", got)
 	}
@@ -396,8 +463,11 @@ func (brokenStdin) Read([]byte) (int, error) { return 0, errors.New("broken stdi
 // passes its stderr — not to os.Stderr behind the caller's back.
 func TestDiagnosticsGoToTheGivenLog(t *testing.T) {
 	var log bytes.Buffer
-	o := Options{Config: testConfig("", ""), Engine: &fakeEngine{}, Version: "test", Log: &log}
-	_ = Serve(context.Background(), o, brokenStdin{}, io.Discard)
+	s, err := New(Options{Config: testConfig("", ""), Engine: &fakeEngine{}, Version: "test", Log: &log})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = mcpserve.Run(context.Background(), s, mcpserve.Options{Stdin: brokenStdin{}, Stdout: io.Discard})
 	if !strings.Contains(log.String(), "reading stdin failed") {
 		t.Fatalf("log = %q, want the protocol layer's warning", log.String())
 	}

@@ -1,9 +1,9 @@
 package mcp
 
 import (
-	"encoding/json"
-	"strings"
 	"testing"
+
+	"github.com/nlink-jp/mcptool"
 )
 
 // TestUnknownArgumentIsRefusedByName is the enforcing half of org ADR-021 §4:
@@ -25,12 +25,8 @@ func TestUnknownArgumentIsRefusedByName(t *testing.T) {
 			if !isErr {
 				t.Fatalf("%s accepted unknown argument %q: %s", tc.tool, tc.field, text)
 			}
-			var e struct{ Code, Message string }
-			if err := json.Unmarshal([]byte(text), &e); err != nil {
-				t.Fatalf("tool error is not structured JSON: %v (%s)", err, text)
-			}
-			if e.Code != CodeInvalidInput || !strings.Contains(e.Message, `unknown field "`+tc.field+`"`) {
-				t.Fatalf("got %+v; want invalid_input naming %q", e, tc.field)
+			if code, arg := errorArgument(t, text); code != mcptool.CodeInvalidArguments || arg != tc.field {
+				t.Fatalf("got %s; want invalid_arguments naming %q", text, tc.field)
 			}
 			if len(eng.calls) != 0 {
 				t.Fatal("nothing may run before the arguments decode")
@@ -42,17 +38,7 @@ func TestUnknownArgumentIsRefusedByName(t *testing.T) {
 // A wrong-typed argument is refused, not read as "no arguments".
 func TestMalformedArgumentsAreRefused(t *testing.T) {
 	text, isErr := toolText(t, serve(t, testConfig("", ""), callTool(ToolLookupCerts, `{"domains":"example.com"}`))[0])
-	if !isErr || !strings.Contains(text, CodeInvalidInput) {
+	if code, arg := errorArgument(t, text); !isErr || code != mcptool.CodeInvalidArguments || arg != "domains" {
 		t.Fatalf("isErr=%v %s", isErr, text)
-	}
-}
-
-// The module answers arguments that are not an object with -32602; they no
-// longer reach the tool.
-func TestNonObjectArgumentsAreAProtocolError(t *testing.T) {
-	resps := serve(t, testConfig("", ""), callTool(ToolCacheStatus, `[1,2]`))
-	e, _ := resps[0]["error"].(map[string]any)
-	if e == nil || int(e["code"].(float64)) != -32602 {
-		t.Errorf("array arguments: %v, want -32602", resps[0])
 	}
 }

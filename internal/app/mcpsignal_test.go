@@ -8,6 +8,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/nlink-jp/mcptool/serve"
 )
 
 // SIGINT and SIGTERM end the MCP server through its ctx, even while stdin is
@@ -19,10 +21,10 @@ func TestASignalEndsTheMCPServer(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", home)
 	t.Setenv("XDG_CACHE_HOME", home)
 	defer func(orig func(context.Context, ...os.Signal) (context.Context, context.CancelFunc)) {
-		notifyContext = orig
-	}(notifyContext)
+		serve.NotifyContext = orig
+	}(serve.NotifyContext)
 	var registered []os.Signal
-	notifyContext = func(parent context.Context, sigs ...os.Signal) (context.Context, context.CancelFunc) {
+	serve.NotifyContext = func(parent context.Context, sigs ...os.Signal) (context.Context, context.CancelFunc) {
 		registered = sigs
 		ctx, cancel := context.WithCancel(parent)
 		go func() { time.Sleep(100 * time.Millisecond); cancel() }() // the signal arrives

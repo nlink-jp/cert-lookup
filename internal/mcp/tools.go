@@ -7,9 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"reflect"
 	"sort"
-	"strings"
+
+	"github.com/nlink-jp/mcptool"
 
 	"github.com/nlink-jp/cert-lookup/internal/cache"
 	"github.com/nlink-jp/cert-lookup/internal/domain"
@@ -23,14 +23,13 @@ const (
 	ToolGetUsage    = "get_usage"
 )
 
-// Error codes a tool result can carry, at the top level ({code, message}) or
-// on a source in sources. Every Code* constant must be documented in usage.md;
-// a meta-test pins that, and another pins these spellings to the engine's and
-// the upstream package's own constants.
+// Error codes a tool result can carry, at the top level ({code, message,
+// details}) or on a source in sources, beside mcptool's own
+// invalid_arguments, missing_argument and internal_error (ADR-0002). Every
+// Code* constant must be documented in usage.md; a meta-test pins that, and
+// another pins these spellings to the engine's and the upstream package's own
+// constants.
 const (
-	CodeInvalidInput       = "invalid_input"
-	CodeInvalidDomain      = "invalid_domain"
-	CodeTooManyDomains     = "too_many_domains"
 	CodeNoAPIKey           = "no_api_key"
 	CodeHistoryUnavailable = "history_unavailable"
 	CodeQuotaExhausted     = "quota_exhausted"
@@ -38,7 +37,6 @@ const (
 	CodeRateLimited        = "rate_limited"
 	CodeTimeout            = "timeout"
 	CodeUpstream           = "upstream_error"
-	CodeInternal           = "internal_error"
 )
 
 // MaxPerCall is the most distinct domains one call answers (RFP §2).
@@ -88,57 +86,6 @@ func obj(props map[string]any, required ...string) map[string]any {
 	return s
 }
 
-// decodeArgs decodes a tool's arguments strictly: an argument the tool does not
-// declare is refused by name, and a malformed argument object is refused rather
-// than read as an empty one (org ADR-021 §4; ported from vpn-lookup).
-func decodeArgs(raw json.RawMessage, into any) error {
-	raw = bytes.TrimSpace(raw)
-	// Omitted or null arguments mean the empty object, not an error.
-	if len(raw) == 0 || string(raw) == "null" {
-		raw = []byte("{}")
-	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(into); err != nil {
-		return errors.New("arguments: " + err.Error())
-	}
-	// encoding/json matches names case-insensitively, so "DOMAINS" would reach
-	// domains. The schema says domains; refuse any other spelling by name.
-	var names map[string]json.RawMessage
-	if json.Unmarshal(raw, &names) == nil {
-		declared := jsonNames(into)
-		for n := range names {
-			if !declared[n] {
-				return fmt.Errorf("arguments: json: unknown field %q", n)
-			}
-		}
-	}
-	return nil
-}
-
-// jsonNames lists the exact json names a decode target declares.
-func jsonNames(into any) map[string]bool {
-	out := map[string]bool{}
-	t := reflect.TypeOf(into)
-	for t.Kind() == reflect.Pointer {
-		t = t.Elem()
-	}
-	if t.Kind() != reflect.Struct {
-		return out
-	}
-	for i := 0; i < t.NumField(); i++ {
-		f := t.Field(i)
-		name := f.Name
-		if tag, ok := f.Tag.Lookup("json"); ok {
-			if n, _, _ := strings.Cut(tag, ","); n != "" {
-				name = n
-			}
-		}
-		out[name] = true
-	}
-	return out
-}
-
 // toolsList returns the advertised tool set with JSON Schema for each input.
 func toolsList() []map[string]any {
 	return []map[string]any{
@@ -172,28 +119,36 @@ func toolsList() []map[string]any {
 	}
 }
 
-// toolsCall dispatches one call by tool name and builds its result. The
-// engine takes no context: a cancelled call still runs to its end, and the
-// module drops the answer.
-func (s *server) toolsCall(_ context.Context, name string, args json.RawMessage) toolResult {
-	switch name {
-	case ToolLookupCerts:
-		return s.toolLookupCerts(args)
-	case ToolGetUsage:
-		// No arguments — which still means "none", not "any".
-		if err := decodeArgs(args, &struct{}{}); err != nil {
-			return errorResult(CodeInvalidInput, err.Error())
-		}
-		return textResult(false, usageMarkdown)
-	case ToolCacheStatus:
-		if err := decodeArgs(args, &struct{}{}); err != nil {
-			return errorResult(CodeInvalidInput, err.Error())
-		}
-		return s.toolCacheStatus()
-	default:
-		// Not reached: the protocol layer refuses a tool it did not register.
-		return textResult(true, "unknown tool: "+name)
+// register adds every tool of toolsList to ms, in order, each with its
+// arguments decoded by mcptool before the handler runs (ADR-0002). The engine
+// takes no context: a cancelled call still runs to its end, and the module
+// drops the answer.
+func (s *server) register(ms *mcptool.Server) error {
+	handlers := map[string]func(t mcptool.Tool) error{
+		ToolLookupCerts: func(t mcptool.Tool) error { return mcptool.Add(ms, t, s.toolLookupCerts) },
+		ToolGetUsage: func(t mcptool.Tool) error {
+			return mcptool.AddNoArgs(ms, t, func(context.Context) (any, error) { return mcptool.Text(usageMarkdown), nil })
+		},
+		ToolCacheStatus: func(t mcptool.Tool) error {
+			return mcptool.AddNoArgs(ms, t, func(context.Context) (any, error) { return s.toolCacheStatus(), nil })
+		},
 	}
+	for _, def := range toolsList() {
+		name, _ := def["name"].(string)
+		desc, _ := def["description"].(string)
+		schema, err := json.Marshal(def["inputSchema"])
+		if err != nil {
+			return fmt.Errorf("tool %s: %w", name, err)
+		}
+		add, ok := handlers[name]
+		if !ok {
+			return fmt.Errorf("tool %s has no handler", name)
+		}
+		if err := add(mcptool.Tool{Name: name, Description: desc, InputSchema: schema}); err != nil {
+			return fmt.Errorf("tool %s: %w", name, err)
+		}
+	}
+	return nil
 }
 
 // lookupResult is the lookup_certs payload: the engine's report and provenance.
@@ -204,55 +159,66 @@ type lookupResult struct {
 	Provenance   string `json:"provenance"`
 }
 
-func (s *server) toolLookupCerts(raw json.RawMessage) toolResult {
-	var a struct {
-		Domains    []string `json:"domains"`
-		Subdomains bool     `json:"subdomains"`
-		History    bool     `json:"history"`
-		Refresh    bool     `json:"refresh"`
-	}
-	if err := decodeArgs(raw, &a); err != nil {
-		return errorResult(CodeInvalidInput, err.Error())
-	}
+// lookupArgs are lookup_certs' arguments; their names are its schema's.
+// domains is required: mcptool refuses a call without it.
+type lookupArgs struct {
+	Domains    []string `json:"domains"`
+	Subdomains bool     `json:"subdomains"`
+	History    bool     `json:"history"`
+	Refresh    bool     `json:"refresh"`
+}
+
+// domainsError is an argument error about domains (ADR-0002: a handler's
+// own argument check is invalid_arguments naming the argument).
+func domainsError(msg string) error {
+	return mcptool.NewError(mcptool.CodeInvalidArguments, msg).With("argument", "domains")
+}
+
+func (s *server) toolLookupCerts(_ context.Context, a lookupArgs) (any, error) {
 	if len(a.Domains) == 0 {
-		return errorResult(CodeInvalidInput, fmt.Sprintf("provide 'domains' (1-%d domain names)", MaxPerCall))
+		return nil, domainsError(fmt.Sprintf("provide 'domains' (1-%d domain names)", MaxPerCall))
 	}
 	// Validate everything before any network I/O, exactly as the CLI does.
 	domains, err := domain.ParseBatch(a.Domains, MaxPerCall)
 	if err != nil {
-		var tm *domain.TooManyError
-		if errors.As(err, &tm) {
-			return errorResult(CodeTooManyDomains, err.Error())
-		}
-		return errorResult(CodeInvalidDomain, err.Error())
+		return nil, domainsError(err.Error())
 	}
 	if err := s.cfg.Ready(); err != nil {
-		return errorResult(CodeNoAPIKey, err.Error())
+		return nil, mcptool.NewError(CodeNoAPIKey, err.Error())
 	}
 	rep, err := s.eng.Lookup(domains, engine.Options{Subdomains: a.Subdomains, History: a.History, Refresh: a.Refresh})
 	if err != nil {
 		var ce *engine.CallError
 		if errors.As(err, &ce) {
-			return errorResult(ce.Code, ce.Message)
+			return nil, mcptool.NewError(ce.Code, ce.Message)
 		}
-		return errorResult(CodeInternal, err.Error())
+		return nil, mcptool.NewError(mcptool.CodeInternal, err.Error())
 	}
-	return capResult(&lookupResult{Report: rep, Provenance: provenance})
+	text, err := capResult(&lookupResult{Report: rep, Provenance: provenance})
+	if err != nil {
+		return nil, err
+	}
+	return mcptool.Text(text), nil
 }
 
 // capResult encodes the result and, while it is over the ceiling, drops
 // issuances oldest not_before first across every domain, counting them in each
 // domain's omitted. Summaries were computed from every issuance and stay whole.
 // What is measured is the text as it travels inside the JSON-RPC response,
-// escaped a second time, not the inner JSON. The CLI's --json stays complete.
-func capResult(r *lookupResult) toolResult {
+// escaped a second time, not the inner JSON — and written as mcptool writes
+// it: one line, HTML characters kept (onLine). The text sent is the very
+// bytes measured: capResult returns them. The CLI's --json stays complete.
+func capResult(r *lookupResult) (string, error) {
 	type ref struct{ d, i int }
 	for {
-		b, err := json.Marshal(r)
+		b, err := onLine(r)
 		if err != nil {
-			return errorResult(CodeInternal, "encode result: "+err.Error())
+			return "", mcptool.NewError(mcptool.CodeInternal, "the result could not be encoded")
 		}
-		wire, _ := json.Marshal(string(b))
+		wire, err := onLine(string(b))
+		if err != nil {
+			return "", mcptool.NewError(mcptool.CodeInternal, "the result could not be encoded")
+		}
 		var refs []ref
 		for d := range r.Results {
 			for i := range r.Results[d].Issuances {
@@ -261,14 +227,14 @@ func capResult(r *lookupResult) toolResult {
 		}
 		limit := maxResultBytes - envelopeBytes
 		if len(wire) <= limit {
-			return textResult(false, string(b))
+			return string(b), nil
 		}
 		if len(refs) == 0 {
 			// Only summaries are left. Their lists go next (the totals beside
 			// them stay); if that is still not enough, nothing is sent rather
 			// than a result over the ceiling.
 			if !trimLists(r) {
-				return errorResult(CodeInternal, "the result is too large even without issuances; ask for fewer domains")
+				return "", mcptool.NewError(mcptool.CodeInternal, "the result is too large even without issuances; ask for fewer domains")
 			}
 			continue
 		}
@@ -315,7 +281,7 @@ func trimLists(r *lookupResult) bool {
 	return trimmed
 }
 
-func (s *server) toolCacheStatus() toolResult {
+func (s *server) toolCacheStatus() any {
 	st := (&cache.Store{Dir: s.cfg.CacheDir}).Stat()
 	out := map[string]any{
 		"keys":      map[string]bool{"sslmate": s.cfg.HasSSLMate(), "validin": s.cfg.HasValidin()},
@@ -341,20 +307,17 @@ func (s *server) toolCacheStatus() toolResult {
 	} else {
 		out["validin_remaining"] = rem
 	}
-	return jsonResult(out)
+	return out
 }
 
-// errorResult renders a structured tool error: {code, message}.
-func errorResult(code, message string) toolResult {
-	b, _ := json.Marshal(map[string]string{"code": code, "message": message})
-	return textResult(true, string(b))
-}
-
-// jsonResult marshals v into a non-error text result.
-func jsonResult(v any) toolResult {
-	b, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
-		return errorResult(CodeInternal, "encode result: "+err.Error())
+// onLine encodes v as mcptool writes a value: one line, HTML characters kept,
+// no trailing newline.
+func onLine(v any) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
 	}
-	return textResult(false, string(b))
+	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
 }

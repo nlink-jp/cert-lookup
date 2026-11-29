@@ -112,8 +112,11 @@ claude mcp add -s user cert-lookup -- /path/to/cert-lookup mcp
 
 キーが無くても起動します（そのときは `get_usage` と `cache_status` だけが答えます）。
 `lookup_certs` の結果は 128 KB 以内に収め、超える分は古い発行から外して、ドメインごとの
-`omitted` に件数を書きます（要約は全件を数えたまま）。エラーは構造化 JSON（`{code, message}`）で、
-コードと対処はマニュアルに全部あります。
+`omitted` に件数を書きます（要約は全件を数えたまま）。エラーは構造化 JSON（`{code, message, details}`）で、
+引数の誤りは `invalid_arguments` か `missing_argument`、`details.argument` に引数の名前が入ります。
+コードと対処はマニュアルに全部あります。MCP の層は、組織の共通モジュール
+[nlink-jp/mcp](https://github.com/nlink-jp/mcp)（プロトコル）と
+[nlink-jp/mcptool](https://github.com/nlink-jp/mcptool)（引数の読み取り・構造化されたエラー・起動）です。
 
 ## プライバシーと規約
 

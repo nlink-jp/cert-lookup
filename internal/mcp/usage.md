@@ -85,17 +85,16 @@ No arguments. Reports `keys` (which sources have a key), `cache_dir`, `entries`,
 
 ## Arguments are strict
 
-Every tool refuses an argument it does not declare, naming it: `arguments: json: unknown field "histroy"`. A wrong-typed argument is refused the same way. Nothing runs before the arguments decode, so a refused call asks neither service. Note that `lookup_certs` takes `domains` (an array), not `domain`.
+Every tool refuses an argument it does not declare, naming it, and an argument of the wrong type: `{"code":"invalid_arguments","message":"unknown argument \"histroy\"","details":{"argument":"histroy"}}`. Nothing runs before the arguments decode, so a refused call asks neither service. Note that `lookup_certs` takes `domains` (an array), not `domain`.
 
 ## Error recovery
 
-Tool errors are structured JSON: `{"code": ..., "message": ...}` with `isError: true`. Nothing was sent unless the table says otherwise.
+Tool errors are structured JSON: `{"code": ..., "message": ..., "details": ...}` with `isError: true`; an argument error names the argument in `details.argument`. Nothing was sent unless the table says otherwise.
 
 | code | meaning | recovery |
 |------|---------|----------|
-| `invalid_input` | `domains` missing or empty, an undeclared argument, or one of the wrong JSON type | fix the arguments; the message names the field |
-| `invalid_domain` | a name that cannot be sent: not ASCII (pass punycode), a URL, an IP address, a wildcard, or malformed | fix the name; the message says why |
-| `too_many_domains` | more than 20 distinct names | split the call |
+| `missing_argument` | `domains` was left out (or `null`); `details.argument` names it | give the domain names |
+| `invalid_arguments` | an argument this tool does not declare (names match exactly, case included), one of the wrong JSON type, or `domains` that is empty, holds more than 20 distinct names, or a name that cannot be sent (not ASCII — pass punycode —, a URL, an IP address, a wildcard, or malformed); `details.argument` names it | fix that argument; the message says why (split a call of more than 20 names) |
 | `no_api_key` | no SSLMate key is configured | the operator sets `[sslmate] api_key` and restarts the server |
 | `history_unavailable` | `history` was asked for but no Validin key is configured | drop `history`, or the operator sets `[validin] api_key` |
 | `quota_exhausted` | Validin's remaining queries (the smaller of daily and monthly) cannot cover the domains not in the cache | the message gives the counts and the reset time; ask for fewer domains or drop `history` |
