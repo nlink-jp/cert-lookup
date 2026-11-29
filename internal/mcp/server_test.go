@@ -12,11 +12,13 @@ import (
 	"time"
 
 	"github.com/nlink-jp/mcp"
+	"github.com/nlink-jp/mcp/client"
 	"github.com/nlink-jp/mcptool"
 	mcpserve "github.com/nlink-jp/mcptool/serve"
 	"github.com/nlink-jp/mcptool/tooltest"
 
 	"github.com/nlink-jp/cert-lookup/internal/config"
+	"github.com/nlink-jp/cert-lookup/internal/domain"
 	"github.com/nlink-jp/cert-lookup/internal/engine"
 	"github.com/nlink-jp/cert-lookup/internal/issuance"
 	"github.com/nlink-jp/cert-lookup/internal/validin"
@@ -471,4 +473,101 @@ func TestDiagnosticsGoToTheGivenLog(t *testing.T) {
 	if !strings.Contains(log.String(), "reading stdin failed") {
 		t.Fatalf("log = %q, want the protocol layer's warning", log.String())
 	}
+}
+
+// onLine writes what mcptool writes: HTML characters kept, one line.
+func TestOnLineKeepsHTMLCharacters(t *testing.T) {
+	b, err := onLine("<a&b>")
+	if err != nil || string(b) != `"<a&b>"` {
+		t.Fatalf("onLine = %s, %v", b, err)
+	}
+}
+
+// The cap is measured on the text as sent: escaped a second time, but with
+// HTML characters kept. A result full of `&` that json.Marshal would count
+// six times over fits, and keeps every issuance; a result full of quotes
+// whose inner JSON fits but whose escaped text does not, is cut.
+func TestTheCapMeasuresWhatIsSent(t *testing.T) {
+	mk := func(name string, n int) *lookupResult {
+		r := &lookupResult{Report: &engine.Report{Results: []engine.DomainResult{{Domain: "example.com"}}}}
+		for i := 0; i < n; i++ {
+			r.Results[0].Issuances = append(r.Results[0].Issuances, issuance.Issuance{Names: []string{name}, NotBefore: time.Unix(int64(i), 0)})
+		}
+		return r
+	}
+	limit := maxResultBytes - envelopeBytes
+	// & is one byte sent, six through json.Marshal.
+	amp := mk(strings.Repeat("&", 200), 100)
+	if b, _ := json.Marshal(amp); len(b) <= limit {
+		t.Fatalf("setup: json.Marshal size %d does not cross %d", len(b), limit)
+	}
+	text, err := capResult(amp)
+	if err != nil || amp.OmittedTotal != 0 {
+		t.Errorf("a result that fits as sent lost %d issuances (%v)", amp.OmittedTotal, err)
+	}
+	if wire, _ := onLine(text); len(wire) > limit {
+		t.Errorf("wire %d over %d", len(wire), limit)
+	}
+	// A quote is two bytes inside, four on the wire.
+	quotes := mk(strings.Repeat(`"`, 200), 200)
+	if inner, _ := onLine(quotes); len(inner) > limit {
+		t.Fatalf("setup: the inner JSON %d already crosses %d", len(inner), limit)
+	}
+	text, err = capResult(quotes)
+	if err != nil || quotes.OmittedTotal == 0 {
+		t.Errorf("a result whose escaped text crosses the cap was not cut (%v)", err)
+	}
+	if wire, _ := onLine(text); len(wire) > limit {
+		t.Errorf("wire %d over %d", len(wire), limit)
+	}
+}
+
+// The refusals of domains carry domain.ParseBatch's own message, whole; an
+// engine's whole-call refusal its own; mcptool's, mcptool's wording.
+func TestRefusalMessagesAreWhole(t *testing.T) {
+	cl := tooltest.Open(t, build(Options{Config: testConfig("sk", ""), Engine: &fakeEngine{n: 1}}))
+	for _, in := range [][]string{{"https://example.com"}, {"例え.jp"}, {"192.0.2.1"}, {"*.example.com"}} {
+		_, want := domain.ParseBatch(in, MaxPerCall)
+		b, _ := json.Marshal(map[string]any{"domains": in})
+		te := toolErrOf(t, cl, ToolLookupCerts, string(b))
+		if want == nil || te.Message != want.Error() {
+			t.Errorf("%v: message %q, want %v", in, te.Message, want)
+		}
+	}
+	var many []string
+	for i := 0; i < MaxPerCall+1; i++ {
+		many = append(many, fmt.Sprintf("d%d.example.com", i))
+	}
+	_, want := domain.ParseBatch(many, MaxPerCall)
+	b, _ := json.Marshal(map[string]any{"domains": many})
+	if te := toolErrOf(t, cl, ToolLookupCerts, string(b)); want == nil || te.Message != want.Error() {
+		t.Errorf("too many: message %q, want %v", te.Message, want)
+	}
+	if te := toolErrOf(t, cl, ToolLookupCerts, `{}`); te.Message != `missing required argument "domains"` {
+		t.Errorf("no domains: %q", te.Message)
+	}
+	if te := toolErrOf(t, cl, ToolLookupCerts, `{"domains":["example.com"],"histroy":true}`); te.Message != `unknown argument "histroy"` {
+		t.Errorf("unknown argument: %q", te.Message)
+	}
+	eng := &fakeEngine{err: &engine.CallError{Code: CodeQuotaExhausted, Message: "Validin has 2 queries left today; 3 domains need one each"}}
+	cl = tooltest.Open(t, build(Options{Config: testConfig("sk", "vk"), Engine: eng}))
+	if te := toolErrOf(t, cl, ToolLookupCerts, `{"domains":["example.com"],"history":true}`); te.Code != CodeQuotaExhausted || te.Message != eng.err.(*engine.CallError).Message {
+		t.Errorf("call error: %+v", te)
+	}
+}
+
+// toolErrOf calls a tool that must fail and reads its structured error.
+func toolErrOf(t *testing.T, cl *client.Client, tool, args string) *mcptool.Error {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	res, err := cl.CallTool(ctx, tool, json.RawMessage(args), nil)
+	if err != nil {
+		t.Fatalf("%s: %v", tool, err)
+	}
+	te, ok := tooltest.ToolError(res)
+	if !ok {
+		t.Fatalf("%s: not a structured tool error: %+v", tool, res)
+	}
+	return te
 }

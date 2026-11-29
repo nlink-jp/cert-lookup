@@ -59,6 +59,16 @@ func TestUsageMentionsEveryToolAndArgument(t *testing.T) {
 	}
 }
 
+// Every code mcptool answers on its own has a row in the recovery table: the
+// scan below reads only this package's constants.
+func TestUsageHasARowForMcptoolsCodes(t *testing.T) {
+	for _, code := range []string{"invalid_arguments", "missing_argument", "internal_error"} {
+		if !strings.Contains(usageMarkdown, "| `"+code+"` |") {
+			t.Errorf("usage.md's recovery table has no row for %q", code)
+		}
+	}
+}
+
 // Every Tool* and Code* constant declared in this package must appear in the
 // manual. Read from the source, so a new constant cannot slip past.
 func TestUsageDocumentsEveryToolAndCodeConstant(t *testing.T) {
