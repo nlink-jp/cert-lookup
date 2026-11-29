@@ -207,7 +207,7 @@ func TestGetUsageReturnsTheManual(t *testing.T) {
 }
 
 // An unknown tool is the protocol module's to refuse (-32602); it no longer
-// reaches toolsCall as an isError result.
+// reaches a handler as an isError result.
 func TestUnknownToolIsAProtocolError(t *testing.T) {
 	resps := serve(t, testConfig("", ""), callTool("check_ip", `{"ips":["x"]}`))
 	e, _ := resps[0]["error"].(map[string]any)
