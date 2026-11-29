@@ -47,7 +47,7 @@ internal/cache/      Per-source JSON-file cache (ported from vpn-lookup), dir 07
 internal/engine/     Page walk with caps and pacing, per-kind allowance stops, the Validin
                      quota check before sending, per-source cache, merge
 internal/app/        CLI shell: flags (anywhere), validation, text/JSON, --clear-cache, `mcp`
-internal/mcp/        MCP tools on nlink-jp/mcp's server.ToolServer (both eras; ADR-0001): lookup_certs / cache_status / get_usage;
+internal/mcp/        MCP tools on nlink-jp/mcptool (protocol: nlink-jp/mcp, both eras; ADR-0001, ADR-0002): lookup_certs / cache_status / get_usage;
                      the 128 KB ceiling (oldest issuances out first, counted per domain);
                      usage.md pinned to tools, arguments, codes and result values by meta-tests
 e2e/                 Live suite (build tag "e2e"): example.com, a public suffix, a bad key, a
@@ -64,14 +64,17 @@ docs/{en,ja}/        RFP and the Phase 0 record
 
 ## Gotchas (measured — see the Phase 0 record)
 
-- **The MCP protocol is nlink-jp/mcp's** (ADR-0001, organization ADR-030 §6).
-  `internal/mcp` never handles `initialize` or `server/discover` itself: `Serve`
-  registers `toolsList()` on a `server.ToolServer` and each handler calls
-  `toolsCall`. Tests replay their requests through the module's `client`
-  (`clienttest_test.go`, `internal/app/mcpclient_test.go`, `e2e/mcpclient_test.go`)
-  and run its three probe clients; do not write the handshake by hand in a test.
-  Before initialize, `tools/*` is -32602 — the module's rule, not a defect.
-  Argument names are matched exactly (`decodeArgs`, `jsonNames`).
+- **The MCP protocol is nlink-jp/mcp's, the tool conventions nlink-jp/mcptool's**
+  (ADR-0001, ADR-0002; organization ADR-030, ADR-031). `internal/mcp` never handles
+  `initialize` or decodes arguments itself: `New` registers `toolsList()` with
+  `mcptool.Add` / `AddNoArgs` (the argument struct's names must be the schema's —
+  registration checks it), and the `mcp` subcommand runs it with `serve.Run`. An
+  argument error is `invalid_arguments` (or `missing_argument`) naming the argument
+  in `details.argument`; other failures keep this repository's codes. The 128 KB cap
+  measures the text as mcptool sends it (`onLine`: one line, HTML characters kept)
+  and `capResult` returns the very bytes measured. Tests run on `mcptool/tooltest`
+  (`clienttest_test.go`; `serveWith` turns request lines into client calls); compare
+  codes whole — `invalid_arguments` contains `invalid_argument`.
 - **SSLMate returns oldest first, 100 to a page, and every page counts** (an empty one too).
   The walk ends only on an empty page (the documented signal), within 5 pages for a single
   host and 3 with subdomains, plus one request to confirm the end whose issuances are kept

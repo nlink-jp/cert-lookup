@@ -1,5 +1,6 @@
 // Package mcp is cert-lookup's stdio MCP server, speaking both eras of the
-// protocol through nlink-jp/mcp's server.ToolServer (ADR-0001), answering
+// protocol through nlink-jp/mcp (ADR-0001) and built on nlink-jp/mcptool's
+// tool conventions (ADR-0002), answering
 // lookup_certs, cache_status and get_usage over the same engine the CLI uses.
 //
 // This package is where the response budget lives: lookup_certs's result is
@@ -10,10 +11,10 @@
 //
 // get_usage is canonical: the embedded usage.md is what an agent reads before
 // its first call, and meta-tests pin it to the tools, arguments and error
-// codes. Tool errors are structured JSON ({code, message}), returned as results
-// rather than protocol errors so that the model sees them. Arguments are decoded
-// strictly (decodeArgs): an undeclared argument is refused by name, for every
-// tool including those that take none. Domains are validated exactly as the CLI
+// codes. Tool errors are structured JSON ({code, message, details}), returned as
+// results rather than protocol errors so that the model sees them. mcptool
+// decodes the arguments before a tool runs: an undeclared argument is refused by
+// name (invalid_arguments), for every tool including those that take none. Domains are validated exactly as the CLI
 // validates them (domain.ParseBatch) before anything is sent. The server ends at
 // end of input (answering every request that arrived) or on SIGINT/SIGTERM.
 package mcp

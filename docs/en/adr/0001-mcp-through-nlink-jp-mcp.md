@@ -18,6 +18,8 @@ dual-era).
 
 ## Decision
 
+> Decisions 1 (`mcp.Serve` keeps its shape), 2 (`Workers`, `QueueDepth`, the logger), 3 (`decodeArgs`, the isError texts) and 6 (a ctx cancelled by the signals passed to `Serve`) are superseded by ADR-0002: the server runs through `mcp.New` and mcptool's `serve.Run` (which takes the signals too), mcptool decodes the arguments, and argument errors are `invalid_arguments` / `missing_argument`. The options are mcptool's defaults, with the same values (the logger goes in through `mcptool.Options.Logger`).
+
 Follow the common policy (nlink-jp/mcp's `docs/en/server-migration.md`, v0.3.0) as asn-lookup does:
 
 1. **The shape seen from outside stays (policy §2).** `mcp.Serve` keeps its arguments and gains a leading `ctx`, which the policy's signal rule needs (§2). Inside it is a

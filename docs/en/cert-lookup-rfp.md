@@ -176,6 +176,8 @@ remains. **An empty history is never reported as "no issuance"** — only as not
 Validin's index holds (measured: nothing before 2024-06 for the organization's domain, while crt.sh
 has issuances back to 2015).
 
+> ADR-0002 replaced the MCP argument codes of this paragraph: `invalid_domain` and `too_many_domains` (and `invalid_input`) are mcptool's `invalid_arguments` (`missing_argument` for a missing `domains`), naming the argument in `details.argument`; the other codes stand.
+
 **Whole-call errors** (MCP `{code, message}`; refused before anything is sent): `invalid_domain`
 (local check), `too_many_domains`, `no_api_key`, `history_unavailable` (`--history` without a Validin
 key), `quota_exhausted`.

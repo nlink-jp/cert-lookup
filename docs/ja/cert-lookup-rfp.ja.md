@@ -159,6 +159,8 @@ SSLMate のキーが無くても MCP サーバーは起動し、`cache_status` �
 **履歴が空でも「発行が無かった」とは書かない** — Validin の索引にある範囲で見えない、とだけ言う
 （実測では組織のドメインで 2024-06 より前が 0 件だった。crt.sh には 2015 年からある）。
 
+> この段落の MCP の引数のコードは、ADR-0002 で置き換えた。`invalid_domain`・`too_many_domains`（と `invalid_input`）は mcptool の `invalid_arguments`（`domains` が無ければ `missing_argument`）になり、`details.argument` に引数の名前が入る。ほかのコードはこのまま。
+
 **呼び出し全体のエラー**（MCP は `{code, message}`、何も送らずに断る）: `invalid_domain`（手元の検査）、
 `too_many_domains`、`no_api_key`、`history_unavailable`（Validin のキーが無いのに `--history`）、
 `quota_exhausted`。

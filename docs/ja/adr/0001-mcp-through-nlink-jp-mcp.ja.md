@@ -17,6 +17,8 @@
 
 ## Decision
 
+> 決定 1（`mcp.Serve` の形を残す）・2（`Workers`・`QueueDepth`・ログ）・3（`decodeArgs`・isError の文）と 6（信号で取り消す ctx を `Serve` に渡す）は、ADR-0002 で置き換えた。サーバは `mcp.New` と mcptool の `serve.Run` で動き（信号も `serve.Run` が受け持つ）、引数は mcptool が読み、引数の誤りは `invalid_arguments`・`missing_argument` になる。選択肢は mcptool の既定になり、値は同じである（ログは `mcptool.Options.Logger` で渡す）。
+
 共通の方針（nlink-jp/mcp の `docs/ja/server-migration.ja.md`、v0.3.0）に、asn-lookup と同じく従う。
 
 1. **外から見える形は変えない（方針 §2）。** `mcp.Serve` の引数を残す。ただし方針のシグナルの決まり（§2）のために、先頭に `ctx` を足す。中身は
