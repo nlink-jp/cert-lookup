@@ -20,7 +20,7 @@ cert-lookup は 2 つの CT 索引を重ねて 1 つの答えにします。
 brew install nlink-jp/tap/cert-lookup   # prebuilt、Developer ID 署名 + notarize 済、arm64 macOS
 ```
 
-またはリリースアーカイブをダウンロード、もしくはソースからビルド（Go 1.25 以上）：
+またはリリースアーカイブをダウンロード、もしくはソースからビルド（Go 1.27.5 以上）：
 
 ```bash
 make build   # → dist/cert-lookup

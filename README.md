@@ -21,7 +21,7 @@ itself — not even a DNS query. For your organization's own work only.
 brew install nlink-jp/tap/cert-lookup   # prebuilt, Developer ID signed + notarized, arm64 macOS
 ```
 
-Or download a release archive, or build from source (Go 1.25+):
+Or download a release archive, or build from source (Go 1.27.5+):
 
 ```bash
 make build   # → dist/cert-lookup

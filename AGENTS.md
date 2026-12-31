@@ -26,7 +26,7 @@ make e2e     # live; keys from CERT_LOOKUP_SSLMATE_API_KEY / CERT_LOOKUP_VALIDIN
              # (~6 SSLMate queries and 1 Validin query a run; history skips without its key)
 ```
 
-Go 1.25+. Three dependencies, all the organization's own: the TOML decoder
+Go 1.27.5+. Three dependencies, all the organization's own: the TOML decoder
 `github.com/nlink-jp/toml` (ADR-026) and the MCP layers: `github.com/nlink-jp/mcp` for the
 protocol (organization ADR-030; ADR-0001) and `github.com/nlink-jp/mcptool` for the tool
 conventions (organization ADR-031; ADR-0002). Everything else is the standard library.
