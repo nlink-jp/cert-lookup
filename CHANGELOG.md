@@ -11,6 +11,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Release archives no longer contain the absolute paths of the machine that built
   them (`go build -trimpath`), and `make verify-release` refuses an
   archive that does.
+- Linux archives record `root:root` as the owner of every file. They named the
+  account that built them.
 
 ## [0.3.0] - 2026-11-29
 
